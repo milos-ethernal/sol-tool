@@ -19,16 +19,20 @@ type uploader struct {
 	feePayer  solana.PrivateKey
 }
 
-func newUploader(rpcURL string, authorityPath, feePayerPath string) (*uploader, error) {
-	authority, err := loadKeypair(authorityPath)
+// newUploader loads the authority and fee payer. A fee payer with neither a path nor
+// a key-config set falls back to the authority.
+func newUploader(rpcURL string, authoritySrc, feePayerSrc keySource) (*uploader, error) {
+	authority, err := loadSigner(authoritySrc)
 	if err != nil {
 		return nil, fmt.Errorf("upgrade authority keypair: %w", err)
 	}
 
-	feePayerPath = feePayerPathOrDefault(feePayerPath, authorityPath)
-	feePayer, err := loadKeypair(feePayerPath)
-	if err != nil {
-		return nil, fmt.Errorf("fee payer keypair: %w", err)
+	feePayer := authority
+	if feePayerSrc.path != "" || feePayerSrc.config != "" {
+		feePayer, err = loadSigner(feePayerSrc)
+		if err != nil {
+			return nil, fmt.Errorf("fee payer keypair: %w", err)
+		}
 	}
 
 	return &uploader{

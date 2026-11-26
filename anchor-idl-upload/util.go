@@ -16,13 +16,6 @@ func readFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func feePayerPathOrDefault(feePayerPath, authorityPath string) string {
-	if feePayerPath != "" {
-		return feePayerPath
-	}
-	return authorityPath
-}
-
 func loadKeypair(path string) (solana.PrivateKey, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
