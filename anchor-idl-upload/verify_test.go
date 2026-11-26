@@ -38,7 +38,7 @@ func TestBuildVerifyArgs(t *testing.T) {
 			o.mountPath, o.computeUnitPrice = "programs", "0"
 			o.remote, o.skipBuild, o.skipPrompt = true, true, true
 		}, []string{"--mount-path", "programs", "--compute-unit-price", "0",
-			"--remote", "--skip-build", "-y", "https://github.com/example/repo"}},
+			"--skip-build", "-y", "https://github.com/example/repo"}},
 		{"cargo passthrough", func(o *verifyOptions) { o.cargoArgs = []string{"--features", "x"} },
 			[]string{"https://github.com/example/repo", "--", "--features", "x"}},
 	}
@@ -50,6 +50,31 @@ func TestBuildVerifyArgs(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\n got  %q\n want %q", tc.name, got, want)
 		}
+	}
+}
+
+// solana-verify 0.4.15 aborts verify-from-repo when --remote is passed.
+func TestBuildVerifyArgsNeverPassesRemote(t *testing.T) {
+	o := baseVerifyOptions()
+	o.remote = true
+	for _, a := range buildVerifyArgs(o, "/dev/shm/key.json") {
+		if a == "--remote" {
+			t.Fatal("verify-from-repo args contain deprecated --remote")
+		}
+	}
+}
+
+func TestBuildSubmitJobArgs(t *testing.T) {
+	uploader := newTestKey(t).PublicKey()
+	got := buildSubmitJobArgs(baseVerifyOptions(), uploader)
+	want := []string{
+		"remote", "submit-job",
+		"-u", "https://api.mainnet-beta.solana.com",
+		"--program-id", "EBYJcQoZNVqQfeettZDF5JCamRerDnWBiPmWWitqwbMz",
+		"--uploader", uploader.String(),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 }
 

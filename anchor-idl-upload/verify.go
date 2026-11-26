@@ -95,9 +95,6 @@ func buildVerifyArgs(o verifyOptions, keyPath string) []string {
 	if o.computeUnitPrice != "" {
 		args = append(args, "--compute-unit-price", o.computeUnitPrice)
 	}
-	if o.remote {
-		args = append(args, "--remote")
-	}
 	if o.skipBuild {
 		args = append(args, "--skip-build")
 	}
@@ -109,6 +106,28 @@ func buildVerifyArgs(o verifyOptions, keyPath string) []string {
 		args = append(append(args, "--"), o.cargoArgs...)
 	}
 	return args
+}
+
+// buildSubmitJobArgs queues the OtterSec remote rebuild for an uploaded verify PDA.
+// solana-verify 0.4.15 rejects `verify-from-repo --remote`; this is its replacement.
+func buildSubmitJobArgs(o verifyOptions, uploader solana.PublicKey) []string {
+	return []string{
+		"remote", "submit-job",
+		"-u", o.url,
+		"--program-id", o.programID,
+		"--uploader", uploader.String(),
+	}
+}
+
+func runCommand(ctx context.Context, bin string, args []string) error {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = verifyStopGrace
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w", bin, args[0], err)
+	}
+	return nil
 }
 
 func runVerify(argv []string) int {
@@ -127,7 +146,7 @@ func runVerify(argv []string) int {
 	fs.StringVar(&o.libraryName, "library-name", "", "crate library name, e.g. skyline_program")
 	fs.StringVar(&o.mountPath, "mount-path", "", "repo-relative path of the program workspace")
 	fs.StringVar(&o.computeUnitPrice, "compute-unit-price", "", "priority fee in micro-lamports/CU (solana-verify default: 100000)")
-	fs.BoolVar(&o.remote, "remote", false, "also submit the job to the OtterSec verify API")
+	fs.BoolVar(&o.remote, "remote", false, "after the upload, queue the OtterSec rebuild (`solana-verify remote submit-job`)")
 	fs.BoolVar(&o.skipBuild, "skip-build", false, "skip the docker rebuild, only upload the PDA")
 	fs.BoolVar(&o.skipPrompt, "y", false, "do not ask before writing the PDA on chain")
 	fs.BoolVar(&o.allowNonAuthority, "allow-non-authority", false, "sign with a key that is not the program upgrade authority")
@@ -200,22 +219,26 @@ func verifyWithSigner(ctx context.Context, o verifyOptions, src keySource) error
 			lamportsToSOL(minVerifyBalanceLamports))
 	}
 
-	fmt.Printf("\n%s %s\n\n", o.bin, strings.Join(buildVerifyArgs(o, keyPathPlaceholder), " "))
+	fmt.Printf("\n%s %s\n", o.bin, strings.Join(buildVerifyArgs(o, keyPathPlaceholder), " "))
+	if o.remote {
+		fmt.Printf("%s %s\n", o.bin, strings.Join(buildSubmitJobArgs(o, signer.PublicKey()), " "))
+	}
+	fmt.Println()
 	if o.dryRun {
 		fmt.Println("dry run: solana-verify not started")
 		return nil
 	}
 
-	return withTempKeypair(signer, func(path string) error {
-		cmd := exec.CommandContext(ctx, o.bin, buildVerifyArgs(o, path)...)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-		cmd.WaitDelay = verifyStopGrace
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("%s: %w", o.bin, err)
-		}
+	if err := withTempKeypair(signer, func(path string) error {
+		return runCommand(ctx, o.bin, buildVerifyArgs(o, path))
+	}); err != nil {
+		return err
+	}
+	if !o.remote {
 		return nil
-	})
+	}
+	// submit-job reads the uploaded PDA on chain and needs no key.
+	return runCommand(ctx, o.bin, buildSubmitJobArgs(o, signer.PublicKey()))
 }
 
 // withTempKeypair writes key as a solana-keygen file readable only by the owner, runs fn

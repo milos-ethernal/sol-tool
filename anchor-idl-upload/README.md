@@ -49,6 +49,9 @@ anchor-idl-upload verify \
 - Refuses to run unless the signer is the upgrade authority (`-allow-non-authority` overrides).
 - Prints the signer balance; the verify PDA costs about 0.003 SOL of reclaimable rent plus fees.
 - `-arch` is required because `solana-verify` silently defaults to `v0`.
+- `-remote` does not pass `--remote` to solana-verify (0.4.15 rejects it as deprecated). After a
+  successful upload it runs `solana-verify remote submit-job --program-id <id> --uploader <signer>`,
+  which queues the public OtterSec rebuild; the key file is already wiped by then.
 - `-dry-run` loads the key, checks the authority and prints the command without running it.
 - A key from `-key-config` is written to a `0600` file in `/dev/shm` only while
   `solana-verify` runs, then overwritten and removed, also on Ctrl-C.
