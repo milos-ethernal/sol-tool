@@ -53,7 +53,8 @@ anchor-idl-upload verify \
   successful upload it runs `solana-verify remote submit-job --program-id <id> --uploader <signer>`,
   which queues the public OtterSec rebuild; the key file is already wiped by then.
 - `-dry-run` loads the key, checks the authority and prints the command without running it.
-- A key from `-key-config` is written to a `0600` file in `/dev/shm` only while
-  `solana-verify` runs, then overwritten and removed, also on Ctrl-C.
+- A key from `-key-config` is written to a hidden `0600` file (`.sol-tool-verify-*.json`) in
+  the current directory only while `solana-verify` runs, then overwritten and removed, also on
+  Ctrl-C, SIGTERM and SIGHUP. A `-k` keypair is passed to `solana-verify` as is, with no copy.
 - Other flags: `-compute-unit-price`, `-mount-path`, `-skip-build`, `-y`, and
   `-- <cargo-build-sbf args>`.

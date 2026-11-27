@@ -155,8 +155,8 @@ func runVerify(argv []string) int {
 		fmt.Fprintf(os.Stderr, "usage: %s verify (-k <authority.json> | -key-config <config.json> [-key-name <name>]) \\\n", os.Args[0])
 		fmt.Fprintf(os.Stderr, "         -url <rpc> -program-id <id> -repo <url> -commit-hash <sha> -arch <v0..v3> [flags] [-- <cargo-build-sbf args>]\n\n")
 		fmt.Fprintf(os.Stderr, "Runs `solana-verify verify-from-repo` signed by the upgrade authority. A key from\n")
-		fmt.Fprintf(os.Stderr, "-key-config is written to a 0600 temp file (in /dev/shm when present) only while\n")
-		fmt.Fprintf(os.Stderr, "solana-verify runs, then overwritten and removed.\n\n")
+		fmt.Fprintf(os.Stderr, "-key-config is written to a hidden 0600 file in the current directory only while\n")
+		fmt.Fprintf(os.Stderr, "solana-verify runs, then overwritten and removed. -k is passed as is, no copy.\n\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(argv); err != nil {
@@ -177,7 +177,8 @@ func runVerify(argv []string) int {
 		return 2
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// SIGHUP too, so closing the terminal still removes the temp keypair.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
 	if err := verifyWithSigner(ctx, o, src); err != nil {
@@ -229,10 +230,21 @@ func verifyWithSigner(ctx context.Context, o verifyOptions, src keySource) error
 		return nil
 	}
 
-	if err := withTempKeypair(signer, func(path string) error {
-		return runCommand(ctx, o.bin, buildVerifyArgs(o, path))
-	}); err != nil {
-		return err
+	if src.path != "" {
+		// -k is already a solana-keygen file: hand it over, write no copy.
+		if err := runCommand(ctx, o.bin, buildVerifyArgs(o, src.path)); err != nil {
+			return err
+		}
+	} else {
+		dir, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("working directory for temp keypair: %w", err)
+		}
+		if err := withTempKeypair(dir, signer, func(path string) error {
+			return runCommand(ctx, o.bin, buildVerifyArgs(o, path))
+		}); err != nil {
+			return err
+		}
 	}
 	if !o.remote {
 		return nil
@@ -241,14 +253,10 @@ func verifyWithSigner(ctx context.Context, o verifyOptions, src keySource) error
 	return runCommand(ctx, o.bin, buildSubmitJobArgs(o, signer.PublicKey()))
 }
 
-// withTempKeypair writes key as a solana-keygen file readable only by the owner, runs fn
-// with its path, then overwrites and removes the file whatever fn returns.
-func withTempKeypair(key solana.PrivateKey, fn func(path string) error) (err error) {
-	dir := os.TempDir()
-	if st, statErr := os.Stat("/dev/shm"); statErr == nil && st.IsDir() {
-		dir = "/dev/shm"
-	}
-	f, err := os.CreateTemp(dir, "sol-tool-verify-*.json")
+// withTempKeypair writes key in dir as a hidden solana-keygen file readable only by the
+// owner, runs fn with its path, then overwrites and removes the file whatever fn returns.
+func withTempKeypair(dir string, key solana.PrivateKey, fn func(path string) error) (err error) {
+	f, err := os.CreateTemp(dir, ".sol-tool-verify-*.json")
 	if err != nil {
 		return fmt.Errorf("create temp keypair: %w", err)
 	}

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -105,8 +108,16 @@ func TestWithTempKeypairWritesAndRemoves(t *testing.T) {
 	var seen string
 	fnErr := errors.New("solana-verify failed")
 
-	err := withTempKeypair(key, func(path string) error {
+	dir := t.TempDir()
+
+	err := withTempKeypair(dir, key, func(path string) error {
 		seen = path
+		if filepath.Dir(path) != dir {
+			t.Errorf("temp keypair in %s, want %s", filepath.Dir(path), dir)
+		}
+		if !strings.HasPrefix(filepath.Base(path), ".sol-tool-verify-") {
+			t.Errorf("temp keypair %s is not a hidden .sol-tool-verify-* file", filepath.Base(path))
+		}
 		st, err := os.Stat(path)
 		if err != nil {
 			t.Fatalf("temp keypair missing during run: %v", err)
@@ -128,5 +139,37 @@ func TestWithTempKeypairWritesAndRemoves(t *testing.T) {
 	}
 	if _, statErr := os.Stat(seen); !os.IsNotExist(statErr) {
 		t.Fatalf("temp keypair %s still exists after run (stat err %v)", seen, statErr)
+	}
+}
+
+// A real child process reads the keypair; the directory must be empty as soon as it
+// exits, whether it succeeded or failed.
+func TestWithTempKeypairRemovedRightAfterCommand(t *testing.T) {
+	key := newTestKey(t)
+	for _, tc := range []struct {
+		name    string
+		bin     string
+		wantErr bool
+	}{
+		{"command succeeds", "test", false},
+		{"command fails", "false", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			err := withTempKeypair(dir, key, func(path string) error {
+				// `test -s path` exits 0 only if the child can see a non-empty file.
+				return runCommand(context.Background(), tc.bin, []string{"-s", path})
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			entries, readErr := os.ReadDir(dir)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("%d file(s) left in %s after the command: %s", len(entries), dir, entries[0].Name())
+			}
+		})
 	}
 }

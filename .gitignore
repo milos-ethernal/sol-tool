@@ -1,3 +1,5 @@
 anchor-idl-upload/anchor-idl-upload
 .claude/
 **/.claude/
+# temp keypair of `anchor-idl-upload verify`, left only if the process is SIGKILLed
+.sol-tool-verify-*.json
